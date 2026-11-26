@@ -225,6 +225,18 @@ export const guideRequests = pgTable("guide_requests", {
   sentAt: timestamp("sent_at"),
 });
 
+// One row per Meta lead-form lead that LeadAlertService has seen. It exists to
+// stop a lead being announced twice; the person's name and phone are not stored.
+export const leadAlerts = pgTable("lead_alerts", {
+  leadId: text("lead_id").primaryKey(),
+  formId: text("form_id").notNull(),
+  status: text("status").default("sending").notNull(), // sending | sent | logged | failed
+  attempts: integer("attempts").default(1).notNull(),
+  errorReason: text("error_reason"),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+  sentAt: timestamp("sent_at"),
+});
+
 export const userNotificationRecipients = pgTable("user_notification_recipients", {
   id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
   organizationId: text("organization_id").notNull(),

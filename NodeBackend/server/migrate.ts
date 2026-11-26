@@ -989,6 +989,19 @@ export async function runMigrations(): Promise<void> {
         ON "guide_requests" ("organization_id", "user_id", "requested_at");
     `);
 
+    // Meta lead-form leads already announced to staff on WhatsApp (LeadAlertService).
+    await sql.unsafe(`
+      CREATE TABLE IF NOT EXISTS "lead_alerts" (
+        "lead_id" text PRIMARY KEY NOT NULL,
+        "form_id" text NOT NULL,
+        "status" text DEFAULT 'sending' NOT NULL,
+        "attempts" integer DEFAULT 1 NOT NULL,
+        "error_reason" text,
+        "created_at" timestamp DEFAULT now() NOT NULL,
+        "sent_at" timestamp
+      );
+    `);
+
     // Only new cloud_* tables; no changes to the existing Baileys schema.
     await sql.begin(async tx => { await tx.unsafe(cloudSchemaSql); });
     await sql.begin(async tx => { await tx.unsafe(recruitmentSchemaSql); });

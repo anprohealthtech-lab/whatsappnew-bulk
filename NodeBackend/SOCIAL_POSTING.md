@@ -218,3 +218,15 @@ Two things to know before touching this:
   local file path and nothing on the server holds one. Sending the real document
   means adding a document-by-link send (`type: document`, `document: {link}`) to
   `CloudApiSession`.
+
+## Lead-form staff alerts (2026-11-26)
+
+`server/services/LeadAlertService.ts` polls the Meta lead forms in `LEAD_ALERT_FORM_IDS`
+every 2 minutes with the Page token and sends each new lead to the staff numbers in
+`LEAD_ALERT_TO` as the approved template `new_lead_alert` (5 body variables: form name,
+name, phone, other answers, time) through the Cloud API session of `LEAD_ALERT_USER`.
+Inert unless `LEAD_ALERT_MODE` is `log` or `send`. Table `lead_alerts` keeps the lead id
+and status only (no name or phone); the insert is the claim, failed sends retry up to 3
+times, and leads older than `LEAD_ALERT_MAX_AGE_HOURS` (6) are never announced.
+`GET /api/social/lead-alerts`, `POST /api/social/lead-alerts/run` (super admin).
+Health check in the runtime log: `Lead alerts started (...)`.
