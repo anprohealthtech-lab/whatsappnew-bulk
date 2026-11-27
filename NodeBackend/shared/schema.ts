@@ -237,6 +237,20 @@ export const leadAlerts = pgTable("lead_alerts", {
   sentAt: timestamp("sent_at"),
 });
 
+// One row per Smart Reports order state that SmartReportAlertService has
+// announced to AnPro staff. It exists to stop a state being announced twice;
+// the buyer's name and phone are not stored.
+export const srOrderAlerts = pgTable("sr_order_alerts", {
+  alertKey: text("alert_key").primaryKey(), // `${orderId}:${orderStatus}`
+  orderId: text("order_id").notNull(),
+  orderStatus: text("order_status").notNull(), // pending | completed | failed | cancelled | processing
+  status: text("status").default("sending").notNull(), // sending | sent | logged | failed
+  attempts: integer("attempts").default(1).notNull(),
+  errorReason: text("error_reason"),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+  sentAt: timestamp("sent_at"),
+});
+
 export const userNotificationRecipients = pgTable("user_notification_recipients", {
   id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
   organizationId: text("organization_id").notNull(),

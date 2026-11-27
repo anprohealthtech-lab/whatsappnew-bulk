@@ -1002,6 +1002,20 @@ export async function runMigrations(): Promise<void> {
       );
     `);
 
+    // Smart Reports order states already announced to AnPro staff (SmartReportAlertService).
+    await sql.unsafe(`
+      CREATE TABLE IF NOT EXISTS "sr_order_alerts" (
+        "alert_key" text PRIMARY KEY NOT NULL,
+        "order_id" text NOT NULL,
+        "order_status" text NOT NULL,
+        "status" text DEFAULT 'sending' NOT NULL,
+        "attempts" integer DEFAULT 1 NOT NULL,
+        "error_reason" text,
+        "created_at" timestamp DEFAULT now() NOT NULL,
+        "sent_at" timestamp
+      );
+    `);
+
     // Only new cloud_* tables; no changes to the existing Baileys schema.
     await sql.begin(async tx => { await tx.unsafe(cloudSchemaSql); });
     await sql.begin(async tx => { await tx.unsafe(recruitmentSchemaSql); });

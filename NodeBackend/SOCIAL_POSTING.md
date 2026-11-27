@@ -230,3 +230,20 @@ and status only (no name or phone); the insert is the claim, failed sends retry 
 times, and leads older than `LEAD_ALERT_MAX_AGE_HOURS` (6) are never announced.
 `GET /api/social/lead-alerts`, `POST /api/social/lead-alerts/run` (super admin).
 Health check in the runtime log: `Lead alerts started (...)`.
+
+## Smart Reports order alerts (2026-11-27)
+
+`server/services/SmartReportAlertService.ts` polls the Smart Reports product database
+(Supabase REST, read-only: `payment_orders` for plan `smart_reports`, plus the buyer's
+`users` row) every 2 minutes and sends each new order state to the AnPro staff numbers in
+`SR_ALERT_TO` as the template `sr_checkout_alert` (6 body variables: update, business,
+contact person, phone, plan, time) through the Cloud API session of `SR_ALERT_USER`
+(AnPro sales number). States: `pending` = checkout form submitted and not paid yet,
+`completed` = payment received, `failed`, `cancelled`, `processing` = manual verification.
+Inert unless `SR_ALERT_MODE` is `log` or `send` and `SR_ALERT_SUPABASE_URL` /
+`SR_ALERT_SUPABASE_KEY` are set. Table `sr_order_alerts` keeps the order id, state and send
+status only (no name or phone); the insert is the claim, failed sends retry up to 3 times,
+a `pending` older than `SR_ALERT_MAX_AGE_HOURS` (6) is never announced and other states
+only within 48 hours of the order. The checkout and payment code are not involved.
+`GET /api/social/sr-alerts`, `POST /api/social/sr-alerts/run` (super admin).
+Health check in the runtime log: `Smart Report alerts started (...)`.

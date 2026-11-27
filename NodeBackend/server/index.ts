@@ -10,6 +10,7 @@ import { campaignService } from "./services/CampaignService";
 import { leadFollowupService } from "./services/LeadFollowupService";
 import { socialPostService } from "./services/SocialPostService";
 import { leadAlertService } from "./services/LeadAlertService";
+import { smartReportAlertService } from "./services/SmartReportAlertService";
 import { sessionManager } from "./services/WhatsAppSessionManager";
 import { seedSuperAdmin } from "./seedSuperAdmin";
 import { persistentFileService } from "./services/PersistentFileService";
@@ -75,6 +76,7 @@ app.use((req, res, next) => {
     leadFollowupService.startScheduler();
     socialPostService.startScheduler();
     leadAlertService.startScheduler();
+    smartReportAlertService.startScheduler();
 
     // Restore any previously connected WhatsApp sessions
     await sessionManager.restoreConnectedSessions();

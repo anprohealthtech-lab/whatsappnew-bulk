@@ -19,12 +19,13 @@ import multer from 'multer';
 import { and, desc, eq, inArray } from 'drizzle-orm';
 import { z } from 'zod';
 import { db } from './db';
-import { guideRequests, leadAlerts, socialPosts } from '@shared/schema';
+import { guideRequests, leadAlerts, socialPosts, srOrderAlerts } from '@shared/schema';
 import { log } from './utils';
 import { requireSuperAdmin, getTenant } from './authMiddleware';
 import { imageKitConfigured, uploadToImageKit } from './services/ImageKitService';
 import { socialPostService } from './services/SocialPostService';
 import { leadAlertService } from './services/LeadAlertService';
+import { smartReportAlertService } from './services/SmartReportAlertService';
 
 // Reels run 20-80 MB, well past the 10 MB cap the message-attachment uploader
 // uses, so this endpoint gets its own limit.
@@ -190,6 +191,20 @@ export function registerSocialPostRoutes(app: Express) {
   app.post('/api/social/lead-alerts/run', requireSuperAdmin, async (_req: Request, res: Response) => {
     try {
       return res.json({ ok: true, ...(await leadAlertService.runOnce()) });
+    } catch (error) {
+      return res.status(500).json({ error: errorMessage(error) });
+    }
+  });
+
+  // Smart Reports order alerts: what has been announced to AnPro staff (ids and status only).
+  app.get('/api/social/sr-alerts', requireSuperAdmin, async (_req: Request, res: Response) => {
+    const rows = await db.select().from(srOrderAlerts).orderBy(desc(srOrderAlerts.createdAt)).limit(200);
+    return res.json({ mode: process.env.SR_ALERT_MODE || 'off', configured: smartReportAlertService.configured(), alerts: rows });
+  });
+
+  app.post('/api/social/sr-alerts/run', requireSuperAdmin, async (_req: Request, res: Response) => {
+    try {
+      return res.json({ ok: true, ...(await smartReportAlertService.runOnce()) });
     } catch (error) {
       return res.status(500).json({ error: errorMessage(error) });
     }
