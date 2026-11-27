@@ -17,6 +17,9 @@ test('template snapshot tolerates jsonb object key ordering but rejects real con
   assert.equal(sameTemplateComponents(meta,[{...jsonb[0],text:'Different text'},jsonb[1]]),false);
   assert.equal(sameTemplateComponents(meta,[jsonb[1],jsonb[0]]),false);
   assert.equal(sameTemplateComponents(meta,[{...jsonb[0],example:{body_text:[['Changed sample']]}},jsonb[1]]),false);
+  const image=(signature:string)=>[{type:'HEADER',format:'IMAGE',example:{header_handle:['https://scontent.whatsapp.net/a.jpg?oh='+signature]}},jsonb[0]];
+  assert.equal(sameTemplateComponents(image('one'),image('two')),true);
+  assert.equal(sameTemplateComponents(image('one'),[{type:'HEADER',format:'VIDEO',example:{header_handle:['x']}},jsonb[0]]),false);
 });
 const template={name:'dr_amit_now_available',language:'en',category:'UTILITY',status:'APPROVED',components:[
   {type:'HEADER',format:'IMAGE'}, {type:'BODY',text:'Hello {{1}}'},

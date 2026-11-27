@@ -10,7 +10,9 @@ export interface CloudDatabase { query: Query; transaction<T>(fn: (query: Query)
 export function sameTemplateComponents(left:unknown,right:unknown):boolean {
   const canonical=(value:any):any=>Array.isArray(value) ? value.map(canonical)
     : value!==null && typeof value==='object'
-      ? Object.fromEntries(Object.keys(value).sort().map(key=>[key,canonical(value[key])])) : value;
+      // Meta re-signs a media header's sample URL on every read, so `header_handle`
+      // never compares equal; it is a review sample, not part of what gets sent.
+      ? Object.fromEntries(Object.keys(value).filter(key=>key!=='header_handle').sort().map(key=>[key,canonical(value[key])])) : value;
   return JSON.stringify(canonical(left))===JSON.stringify(canonical(right));
 }
 
