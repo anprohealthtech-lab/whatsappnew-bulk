@@ -231,6 +231,14 @@ times, and leads older than `LEAD_ALERT_MAX_AGE_HOURS` (6) are never announced.
 `GET /api/social/lead-alerts`, `POST /api/social/lead-alerts/run` (super admin).
 Health check in the runtime log: `Lead alerts started (...)`.
 
+**Second route (2026-11-30):** `LEAD_ALERT_2_*` adds an independent set of forms with its
+own Page (`LEAD_ALERT_2_PAGE_ID`, optional `LEAD_ALERT_2_TOKEN`), sender
+(`LEAD_ALERT_2_USER` / `_SESSION`), staff list (`LEAD_ALERT_2_TO`) and template. Used for
+the AnPro Smart Reports "free demo" form: leads go to the demo team from the AnPro number.
+`LEAD_ALERT_2_LAYOUT=order6` fills the 6 variables of `sr_checkout_alert` (already approved
+on the AnPro WhatsApp account) instead of the 5 of `new_lead_alert`. A route that fails in
+a tick is logged (`Route <label> failed this tick`) and does not stop the other.
+
 ## Smart Reports order alerts (2026-11-27)
 
 `server/services/SmartReportAlertService.ts` polls the Smart Reports product database

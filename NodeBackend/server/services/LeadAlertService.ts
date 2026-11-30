@@ -33,6 +33,21 @@
  *   LEAD_ALERT_MAX_AGE_HOURS=6       older leads are never alerted, so switching
  *                                    this on does not replay a form's history
  *   SOCIAL_FB_PAGE_ID, SOCIAL_FB_TOKEN   shared with SocialPostService
+ *
+ * A second, independent route (another Page, sender and staff list) — used for
+ * the AnPro Smart Reports "free demo" form, whose leads go to the demo team
+ * from the AnPro number. Active when LEAD_ALERT_2_FORM_IDS is set; it follows
+ * LEAD_ALERT_MODE.
+ *   LEAD_ALERT_2_FORM_IDS, LEAD_ALERT_2_TO, LEAD_ALERT_2_USER, LEAD_ALERT_2_SESSION
+ *   LEAD_ALERT_2_PAGE_ID             the Page that owns those forms
+ *   LEAD_ALERT_2_TOKEN               optional; a token that can read that Page
+ *                                    (defaults to SOCIAL_FB_TOKEN)
+ *   LEAD_ALERT_2_TEMPLATE, LEAD_ALERT_2_TEMPLATE_LANG
+ *   LEAD_ALERT_2_LAYOUT=lead5|order6 lead5 = the 5 variables above; order6 = the
+ *                                    6 variables of `sr_checkout_alert` (update,
+ *                                    business, contact person, phone, plan, time),
+ *                                    reused because it is already approved on
+ *                                    the AnPro WhatsApp account
  */
 
 import { and, eq, gte, lt } from 'drizzle-orm';
@@ -123,17 +138,82 @@ function templateParams(lead: Lead, formName: string): string[] {
   ];
 }
 
+/**
+ * The six variables of `sr_checkout_alert` (update, business, contact person,
+ * phone, plan, time) filled from a lead: the lab and city stand in for the
+ * business, the remaining answers for the plan.
+ */
+function orderParams(lead: Lead, formName: string): string[] {
+  const fields: Record<string, string> = {};
+  for (const item of lead.field_data || []) fields[item.name] = (item.values || []).join(', ');
+
+  const pick = (keys: string[]) => keys.map((k) => fields[k]).find(Boolean) || '';
+  const business = [fields.lab_name || fields.company_name, fields.city].filter(Boolean).join(', ');
+  const used = NAME_FIELDS.concat(PHONE_FIELDS, ['lab_name', 'company_name', 'city']);
+  const others = Object.keys(fields)
+    .filter((k) => used.indexOf(k) === -1)
+    .map((k) => `${k.replace(/_/g, ' ')}: ${fields[k].replace(/_/g, ' ')}`);
+
+  return [
+    clean(`NEW LEAD from the ${formName} form - please call back`, 120),
+    clean(business, 120),
+    clean(pick(NAME_FIELDS), 80),
+    clean(pick(PHONE_FIELDS), 30),
+    clean(others.join('; '), 300),
+    clean(istTime(lead.created_time), 40),
+  ];
+}
+
+/** One set of forms with its own Page, sender and staff list. */
+interface Route {
+  label: string;
+  formIds: string[];
+  to: string[];
+  user: string;
+  session: string;
+  template: string;
+  language: string;
+  layout: 'lead5' | 'order6';
+  pageId: string;
+  token: string;
+}
+
+function routes(): Route[] {
+  const out: Route[] = [{
+    label: 'clinic',
+    formIds: list('LEAD_ALERT_FORM_IDS'),
+    to: list('LEAD_ALERT_TO'),
+    user: process.env.LEAD_ALERT_USER || '',
+    session: process.env.LEAD_ALERT_SESSION || 'cloud',
+    template: process.env.LEAD_ALERT_TEMPLATE || 'new_lead_alert',
+    language: process.env.LEAD_ALERT_TEMPLATE_LANG || 'en',
+    layout: 'lead5',
+    pageId: process.env.SOCIAL_FB_PAGE_ID || '',
+    token: process.env.SOCIAL_FB_TOKEN || '',
+  }, {
+    label: 'route2',
+    formIds: list('LEAD_ALERT_2_FORM_IDS'),
+    to: list('LEAD_ALERT_2_TO'),
+    user: process.env.LEAD_ALERT_2_USER || '',
+    session: process.env.LEAD_ALERT_2_SESSION || 'cloud',
+    template: process.env.LEAD_ALERT_2_TEMPLATE || 'new_lead_alert',
+    language: process.env.LEAD_ALERT_2_TEMPLATE_LANG || 'en',
+    layout: (process.env.LEAD_ALERT_2_LAYOUT || '').trim() === 'order6' ? 'order6' : 'lead5',
+    pageId: process.env.LEAD_ALERT_2_PAGE_ID || '',
+    token: process.env.LEAD_ALERT_2_TOKEN || process.env.SOCIAL_FB_TOKEN || '',
+  }];
+  return out.filter((r) => r.formIds.length > 0 && Boolean(r.pageId && r.token)
+    && (mode() === 'log' || (r.to.length > 0 && Boolean(r.user))));
+}
+
 export class LeadAlertService {
   private timer: NodeJS.Timeout | null = null;
   private running = false;
-  private pageTokenCache: string | null = null;
+  private pageTokens = new Map<string, string>();
   private formNames = new Map<string, string>();
 
   configured(): boolean {
-    return mode() !== 'off'
-      && list('LEAD_ALERT_FORM_IDS').length > 0
-      && Boolean(process.env.SOCIAL_FB_PAGE_ID && process.env.SOCIAL_FB_TOKEN)
-      && (mode() === 'log' || (list('LEAD_ALERT_TO').length > 0 && Boolean(process.env.LEAD_ALERT_USER)));
+    return mode() !== 'off' && routes().length > 0;
   }
 
   startScheduler(): void {
@@ -146,7 +226,8 @@ export class LeadAlertService {
     this.timer = setInterval(() => {
       this.runOnce().catch((error) => log(`❌ Lead alert tick failed: ${errorMessage(error)}`));
     }, tick);
-    log(`🔔 Lead alerts started (${mode()}, ${list('LEAD_ALERT_FORM_IDS').length} form(s), ${list('LEAD_ALERT_TO').length} recipient(s), ${Math.round(tick / 1000)}s tick)`);
+    const active = routes();
+    log(`🔔 Lead alerts started (${mode()}, ${active.reduce((n, r) => n + r.formIds.length, 0)} form(s) on ${active.length} route(s): ${active.map((r) => `${r.label} -> ${r.to.length} recipient(s)`).join(', ')}, ${Math.round(tick / 1000)}s tick)`);
   }
 
   stopScheduler(): void {
@@ -156,14 +237,13 @@ export class LeadAlertService {
     }
   }
 
-  private async pageToken(): Promise<string> {
-    if (this.pageTokenCache) return this.pageTokenCache;
-    const result = await graphGet(String(process.env.SOCIAL_FB_PAGE_ID), {
-      fields: 'access_token', access_token: String(process.env.SOCIAL_FB_TOKEN),
-    });
+  private async pageToken(route: Route): Promise<string> {
+    const known = this.pageTokens.get(route.pageId);
+    if (known) return known;
+    const result = await graphGet(route.pageId, { fields: 'access_token', access_token: route.token });
     if (!result?.access_token) throw new Error('No Page token returned — check the token scopes (leads_retrieval)');
-    this.pageTokenCache = String(result.access_token);
-    return this.pageTokenCache;
+    this.pageTokens.set(route.pageId, String(result.access_token));
+    return String(result.access_token);
   }
 
   private async formName(formId: string, token: string): Promise<string> {
@@ -184,26 +264,36 @@ export class LeadAlertService {
     if (this.running || !this.configured()) return summary;
     this.running = true;
     try {
-      const token = await this.pageToken();
       const since = new Date(Date.now() - maxAgeMs());
+      const active = routes();
 
-      for (const formId of list('LEAD_ALERT_FORM_IDS')) {
-        const page = await graphGet(`${formId}/leads`, {
-          fields: 'created_time,field_data,ad_name,platform',
-          limit: '100',
-          filtering: JSON.stringify([{ field: 'time_created', operator: 'GREATER_THAN', value: Math.floor(since.getTime() / 1000) }]),
-          access_token: token,
-        });
-        for (const lead of (page.data || []) as Lead[]) {
-          // The insert is the claim: two instances run side by side during a
-          // deploy, and only the one whose row lands sends the alert.
-          const claimed = await db.insert(leadAlerts)
-            .values({ leadId: String(lead.id), formId, status: 'sending', attempts: 1 })
-            .onConflictDoNothing()
-            .returning({ leadId: leadAlerts.leadId });
-          if (!claimed.length) continue;
-          summary.found += 1;
-          await this.deliver(lead, formId, token, summary);
+      // One route failing (a rejected token, a deleted form) must not stop the other.
+      for (const route of active) {
+        try {
+          const token = await this.pageToken(route);
+          for (const formId of route.formIds) {
+            const page = await graphGet(`${formId}/leads`, {
+              fields: 'created_time,field_data,ad_name,platform',
+              limit: '100',
+              filtering: JSON.stringify([{ field: 'time_created', operator: 'GREATER_THAN', value: Math.floor(since.getTime() / 1000) }]),
+              access_token: token,
+            });
+            for (const lead of (page.data || []) as Lead[]) {
+              // The insert is the claim: two instances run side by side during a
+              // deploy, and only the one whose row lands sends the alert.
+              const claimed = await db.insert(leadAlerts)
+                .values({ leadId: String(lead.id), formId, status: 'sending', attempts: 1 })
+                .onConflictDoNothing()
+                .returning({ leadId: leadAlerts.leadId });
+              if (!claimed.length) continue;
+              summary.found += 1;
+              await this.deliver(lead, formId, route, token, summary);
+            }
+          }
+        } catch (error) {
+          // A rejected Page token is the usual cause; drop it so the next tick asks again.
+          this.pageTokens.delete(route.pageId);
+          log(`[LeadAlert] Route ${route.label} failed this tick: ${errorMessage(error)}`);
         }
       }
 
@@ -222,19 +312,18 @@ export class LeadAlertService {
           .returning({ leadId: leadAlerts.leadId });
         if (!taken.length) continue;
         try {
+          const route = active.find((r) => r.formIds.indexOf(row.formId) !== -1);
+          if (!route) throw new Error('The form of this lead is no longer watched');
+          const token = await this.pageToken(route);
           const lead = await graphGet(row.leadId, {
             fields: 'created_time,field_data,ad_name,platform', access_token: token,
           }) as Lead;
-          await this.deliver(lead, row.formId, token, summary);
+          await this.deliver(lead, row.formId, route, token, summary);
         } catch (error) {
           await this.mark(row.leadId, 'failed', errorMessage(error));
           summary.failed += 1;
         }
       }
-    } catch (error) {
-      // A rejected Page token is the usual cause; drop it so the next tick asks again.
-      this.pageTokenCache = null;
-      throw error;
     } finally {
       this.running = false;
     }
@@ -247,27 +336,25 @@ export class LeadAlertService {
       .where(eq(leadAlerts.leadId, leadId));
   }
 
-  private async deliver(lead: Lead, formId: string, token: string, summary: { sent: number; failed: number }): Promise<void> {
+  private async deliver(lead: Lead, formId: string, route: Route, token: string, summary: { sent: number; failed: number }): Promise<void> {
     if (mode() !== 'send') {
       await this.mark(lead.id, 'logged');
       log(`[LeadAlert] New lead ${lead.id} on form ${formId} recorded (log mode, nobody messaged)`);
       return;
     }
     try {
-      const session: any = await sessionManager.getSession(
-        String(process.env.LEAD_ALERT_USER), process.env.LEAD_ALERT_SESSION || 'cloud');
+      const session: any = await sessionManager.getSession(route.user, route.session);
       if (typeof session.sendTemplateMessage !== 'function') {
         throw new Error('The sending session is not a Cloud API session');
       }
-      const params = templateParams(lead, await this.formName(formId, token));
-      const template = process.env.LEAD_ALERT_TEMPLATE || 'new_lead_alert';
-      const language = process.env.LEAD_ALERT_TEMPLATE_LANG || 'en';
+      const formName = await this.formName(formId, token);
+      const params = route.layout === 'order6' ? orderParams(lead, formName) : templateParams(lead, formName);
 
       const errors: string[] = [];
       let delivered = 0;
-      for (const to of list('LEAD_ALERT_TO')) {
+      for (const to of route.to) {
         try {
-          await session.sendTemplateMessage(to, template, language, params);
+          await session.sendTemplateMessage(to, route.template, route.language, params);
           delivered += 1;
         } catch (error) {
           errors.push(errorMessage(error));
